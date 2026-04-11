@@ -49,12 +49,7 @@ PRs are welcome!
 
 ## How to install and run
 
-(Note that pip installs are currently not working - we are looking
-into the cause of this, but in the meantime, please download the 
-repo and run directly)
-
-If you have Python 3 on your computer, you can install it with pip.
-Be aware that it won't work with Python 3.13.
+If you have Python 3.10 or newer on your computer, you can install it with pip:
 
 ```bash
 pip install autiobooks
@@ -74,12 +69,18 @@ brew install ffmpeg python-tk
 Also recommended is `espeak-ng` for better processing of unknown words.
 
 To start the program, run:
-
 ```bash
-python3 -m autiobooks
+python -m autiobooks
 ```
 
 The program creates .wav files for each chapter, then combines them into a .m4b file for playing using an audiobook player.
+
+### System Requirements
+- Python 3.10 or newer (tested up to Python 3.12)
+- ffmpeg
+- tkinter
+- Optional: espeak-ng
+- Optional: CUDA-capable GPU for acceleration
 
 ## Author
 by David Nesbitt, distributed under MIT license.

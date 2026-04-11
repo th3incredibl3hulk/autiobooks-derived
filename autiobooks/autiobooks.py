@@ -2,12 +2,13 @@ import tkinter as tk
 from tkinter import filedialog, ttk, messagebox
 import sys
 import threading
+import re
 from PIL import Image, ImageTk
 from pathlib import Path
 from .engine import get_gpu_acceleration_available, gen_audio_segments
 from .engine import set_gpu_acceleration, convert_text_to_wav_file
-from .engine import create_index_file, create_m4b, get_cover_image
-from .engine import get_book, get_title, get_author
+from .engine import create_index_file, get_cover_image
+from .engine import get_book, get_title, get_author, create_m4b
 import pygame.mixer
 import soundfile
 import numpy as np
@@ -16,6 +17,43 @@ from .voices_lang import voices, voices_emojified, deemojify_voice
 
 playing_sample = False
 book = None
+
+
+def sanitize_filename(filename, max_length=200):
+    """Sanitize filename for Windows compatibility.
+    
+    Removes invalid characters and raises an error if filename is too long
+    (to avoid Windows MAX_PATH 260 chars limit).
+    
+    Args:
+        filename: The filename to sanitize
+        max_length: Maximum allowed length (default 200, leaving room for extensions)
+    
+    Returns:
+        Sanitized filename
+        
+    Raises:
+        ValueError: If filename exceeds max_length after sanitization
+    """
+    # Remove invalid characters for Windows filenames
+    # Invalid: < > : " / \ | ? * and control characters
+    invalid_chars = r'[<>:"/\\|?*\x00-\x1f]'
+    filename = re.sub(invalid_chars, '_', filename)
+    
+    # Replace multiple underscores/spaces with single underscore
+    filename = re.sub(r'[_\s]+', '_', filename)
+    
+    # Remove leading/trailing spaces and dots (Windows doesn't allow these)
+    filename = filename.strip(' .')
+    
+    # Check if too long and raise error instead of truncating
+    if len(filename) > max_length:
+        raise ValueError(
+            f"Filename too long ({len(filename)} chars, max {max_length}): '{filename}'. "
+            f"Please rename the EPUB file to something shorter."
+        )
+    
+    return filename
 
 
 def start_gui():
@@ -151,10 +189,35 @@ def start_gui():
             widget.destroy()
         checkbox_vars.clear()
 
+        # Add "Select All" checkbox
+        def toggle_all():
+            state = select_all_var.get()
+            for var in checkbox_vars.values():
+                var.set(state)
+        
+        select_all_frame = tk.Frame(checkbox_frame)
+        select_all_frame.pack(anchor="w", pady=(0, 10))  # Add some padding below
+        
+        select_all_var = tk.BooleanVar()
+        select_all_checkbox = tk.Checkbutton(
+            select_all_frame,
+            text="Select All",
+            variable=select_all_var,
+            command=toggle_all,
+            font=('Arial', 12, 'bold')  # Make it stand out a bit
+        )
+        select_all_checkbox.pack(side="left")
+
+        # Add a separator line
+        separator = ttk.Separator(checkbox_frame, orient='horizontal')
+        separator.pack(fill='x', pady=5)
+
         for chapter in chapters:
             word_count = len(chapter.extracted_text.split())
 
-            if word_count == 0:
+            # Only skip chapters with truly no content (less than 5 words)
+            if word_count < 5:
+                print(f"Skipping chapter {chapter.get_name()} - only {word_count} words")
                 continue
 
             var = tk.BooleanVar()
@@ -212,7 +275,23 @@ def start_gui():
         if file_path:
             file_label.config(text=file_path)
             global book
-            book, chapters_from_book, book_cover = get_book(file_path, True)
+            try:
+                book, chapters_from_book, book_cover = get_book(file_path, True)
+            except Exception as e:
+                error_msg = f"Failed to load EPUB file:\n{str(e)}\n\nPlease ensure the file is a valid EPUB file."
+                messagebox.showerror("Error Loading EPUB", error_msg)
+                file_label.config(text="")
+                book_label.config(text="Title: ")
+                author_label.config(text="Author: ")
+                cover_label.image = cover_image
+                cover_label.configure(image=cover_image)
+                chapters.clear()
+                checkbox_vars.clear()
+                for widget in checkbox_frame.winfo_children():
+                    widget.destroy()
+                book = None
+                return
+            
             book_label.config(text=f"Title: {get_title(book)}")
             author_label.config(text=f"Author: {get_author(book)}")
             if book_cover:
@@ -234,6 +313,12 @@ def start_gui():
         
         def run_conversion():
             try:
+                # Check if book is loaded
+                if book is None:
+                    messagebox.showerror("Error", "Please select a valid EPUB file first.")
+                    enable_controls()
+                    return
+                
                 chapters_selected = [chapter
                                      for chapter, var in checkbox_vars.items()
                                      if var.get()]
@@ -250,11 +335,20 @@ def start_gui():
                 current_step = 1
                 
                 wav_files = []
+                # Sanitize base filename
+                base_filename = Path(filename).stem
+                try:
+                    sanitized_base = sanitize_filename(base_filename)
+                except ValueError as e:
+                    messagebox.showerror("Filename Error", str(e))
+                    enable_controls()
+                    return
+                
                 for i, chapter in enumerate(chapters_selected, start=1):
                     text = chapter.extracted_text
                     if i == 1:
                         text = f"{title} by {creator}.\n{text}"
-                    wav_filename = filename.replace('.epub', f'_chapter_{i}.wav')
+                    wav_filename = f"{sanitized_base}_chapter_{i}.wav"
                     progress_label.config(text=f"Converting chapter {i} of {len(chapters_selected)}")
                     if convert_text_to_wav_file(text, voice,
                                                 speed, wav_filename):
@@ -272,7 +366,9 @@ def start_gui():
                 progress['value'] = (current_step / steps) * 100
                 progress_label.config(text="Creating m4b file")
                 cover_image_full = get_cover_image(book, False)
-                create_m4b(wav_files, filename, cover_image_full)
+                # Use sanitized base filename for m4b
+                m4b_filename = f"{sanitized_base}.epub"  # create_m4b will replace .epub with .m4b
+                create_m4b(wav_files, m4b_filename, cover_image_full)
                 progress_label.config(text="Conversion complete")
             finally:
                 # Ensure controls are re-enabled even if an error occurs
